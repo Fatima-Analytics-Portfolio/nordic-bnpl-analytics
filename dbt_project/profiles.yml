@@ -1,0 +1,14 @@
+nordic_bnpl:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('PGHOST', env_var('DATABASE_URL', 'postgresql://user:pass@localhost:5432/neondb').split('@')[-1].split('/')[0].split(':')[0]) }}"
+      user: "{{ env_var('PGUSER', env_var('DATABASE_URL', 'postgresql://user:pass@localhost:5432/neondb').split('://')[-1].split(':')[0]) }}"
+      password: "{{ env_var('PGPASSWORD', env_var('DATABASE_URL', 'postgresql://user:pass@localhost:5432/neondb').split('://')[-1].split('@')[0].split(':', 1)[1]) }}"
+      port: "{{ (env_var('PGPORT', env_var('DATABASE_URL', 'postgresql://user:pass@localhost:5432/neondb').split('@')[-1].split('/')[0].split(':')[1] if ':' in env_var('DATABASE_URL', 'postgresql://user:pass@localhost:5432/neondb').split('@')[-1].split('/')[0] else '5432')) | int }}"
+      dbname: "{{ env_var('PGDATABASE', env_var('DATABASE_URL', 'postgresql://user:pass@localhost:5432/neondb').split('/')[-1].split('?')[0]) }}"
+      schema: marts
+      threads: 4
+      sslmode: require
+      connect_timeout: 30

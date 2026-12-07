@@ -1,0 +1,50 @@
+version: 2
+
+models:
+  - name: int_order_payments
+    description: "Ephemeral order-level payment rollup (1 row per order_id) preventing M:N fan-out when joining payment attributes onto fct_orders."
+    columns:
+      - name: order_id
+        description: "Unique order identifier."
+        data_tests:
+          - unique
+          - not_null
+      - name: order_payment_total
+        description: "Total payment value across all tender sequences for the order."
+      - name: max_installments
+        description: "Maximum installment count across tender sequences for the order."
+      - name: is_bnpl
+        description: "TRUE if any payment sequence for the order used BNPL installments (credit_card > 1 installment)."
+      - name: primary_payment_type
+        description: "Dominant payment tender type (highest payment_value) for the order."
+
+  - name: int_order_reviews
+    description: "Ephemeral order-level review rollup (1 row per order_id) deduplicating multi-review orders to prevent line-item fan-out."
+    columns:
+      - name: order_id
+        description: "Unique order identifier."
+        data_tests:
+          - unique
+          - not_null
+      - name: avg_review_score
+        description: "Mean review score (1.00 to 5.00) across reviews linked to the order."
+      - name: latest_review_score
+        description: "Most recent review score for the order."
+      - name: latest_review_creation_date
+        description: "Creation timestamp of the latest review."
+
+  - name: int_customer_metrics
+    description: "Ephemeral customer-level aggregation (1 row per customer_unique_id) computing lifetime spend, order counts, BNPL adoption, and RFM quintiles."
+    columns:
+      - name: customer_unique_id
+        description: "True persistent customer identifier."
+        data_tests:
+          - unique
+          - not_null
+      - name: rfm_segment
+        description: "Derived customer RFM segment."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Champions', 'Loyal Customers', 'Potential Loyalists', 'New Customers', 'At Risk', 'Hibernating']

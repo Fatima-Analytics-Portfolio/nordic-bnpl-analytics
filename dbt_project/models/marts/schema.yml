@@ -1,0 +1,423 @@
+version: 2
+
+models:
+  - name: fct_orders
+    description: >
+      Core line-item fact table at grain (order_id, order_item_id) — 112,650 rows covering all 98,666 orders with items.
+      Stores additive line-item financials (item_price, freight_value, item_total_value in raw BRL), delivery SLA metrics
+      (sla_variance_days, is_late_delivery, seller_handoff_days, transit_days, total_delivery_days, is_late_seller_dispatch),
+      deduplicated review_score, and order-level BNPL attributes.
+      IMPORTANT FOR TEXT-TO-SQL: Use COUNT(DISTINCT order_id) for order counts, SUM(item_price) for item GMV, and NEVER sum order_payment_total across fct_orders rows (sum payment_value in fct_payments instead).
+    columns:
+      - name: order_item_sk
+        description: "MD5 surrogate primary key of (order_id, order_item_id)."
+        data_tests:
+          - unique
+          - not_null
+      - name: order_id
+        description: "Degenerate order identifier. Use COUNT(DISTINCT order_id) when counting orders."
+        data_tests:
+          - not_null
+      - name: order_item_id
+        description: "Sequential item index within the order (1 to 21)."
+        data_tests:
+          - not_null
+      - name: customer_unique_id
+        description: "Foreign key to dim_customers identifying the true persistent customer across repeat purchases."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_customers')
+                field: customer_unique_id
+      - name: product_id
+        description: "Foreign key to dim_products identifying the purchased SKU."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_products')
+                field: product_id
+      - name: seller_id
+        description: "Foreign key to dim_sellers identifying the fulfilling merchant."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_sellers')
+                field: seller_id
+      - name: purchase_date_key
+        description: "Foreign key to dim_date representing the calendar date of order_purchase_timestamp."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
+      - name: order_status
+        description: "Order lifecycle status (delivered, shipped, canceled, unavailable, invoiced, processing, created, approved)."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['delivered', 'shipped', 'canceled', 'unavailable', 'invoiced', 'processing', 'created', 'approved']
+      - name: order_purchase_timestamp
+        description: "Exact customer checkout timestamp."
+        data_tests:
+          - not_null
+      - name: order_approved_at
+        description: "Timestamp when payment authorization completed."
+      - name: order_delivered_carrier_date
+        description: "Timestamp when merchant handed parcel to carrier."
+      - name: order_delivered_customer_date
+        description: "Actual customer delivery timestamp (NULL for non-delivered orders)."
+      - name: order_estimated_delivery_date
+        description: "Promised delivery SLA date shown at checkout."
+        data_tests:
+          - not_null
+      - name: shipping_limit_date
+        description: "Merchant dispatch deadline for handing the line item to the carrier."
+        data_tests:
+          - not_null
+      - name: item_price
+        description: "Additive line-item merchandise revenue excluding freight (raw BRL)."
+        data_tests:
+          - not_null
+      - name: freight_value
+        description: "Additive line-item shipping fee (raw BRL)."
+        data_tests:
+          - not_null
+      - name: item_total_value
+        description: "Additive sum of item_price + freight_value (raw BRL)."
+        data_tests:
+          - not_null
+      - name: is_bnpl
+        description: "TRUE if the order used BNPL installment financing (credit_card with max_installments > 1)."
+        data_tests:
+          - not_null
+      - name: primary_payment_type
+        description: "Dominant payment tender method for the order (credit_card, boleto, voucher, debit_card)."
+      - name: max_installments
+        description: "Maximum installment term across tenders on the order (1 to 24)."
+      - name: order_payment_total
+        description: "Non-additive order-level total payment value carried for order-level AOV context; do NOT sum across line items."
+      - name: sla_variance_days
+        description: "Delivery SLA variance in calendar days: (delivered_date - estimated_delivery_date). Negative means early; positive means late."
+      - name: is_late_delivery
+        description: "TRUE when order_delivered_customer_date > order_estimated_delivery_date (NULL if undelivered)."
+      - name: seller_handoff_days
+        description: "Days between payment approval and carrier handoff (NULL if chronological anomaly or undelivered to carrier)."
+      - name: transit_days
+        description: "Days between carrier handoff and customer delivery (NULL if chronological anomaly or undelivered)."
+      - name: total_delivery_days
+        description: "Total end-to-end days from checkout to customer delivery."
+      - name: is_late_seller_dispatch
+        description: "TRUE when carrier handoff occurred after shipping_limit_date."
+      - name: review_score
+        description: "Deduplicated customer satisfaction score for the order (1.00 to 5.00)."
+      - name: is_one_star_review
+        description: "TRUE when deduplicated review_score equals 1.00."
+      - name: has_chronological_anomaly
+        description: "TRUE when source order timestamps exhibit inverted chronology."
+        data_tests:
+          - not_null
+
+  - name: fct_payments
+    description: >
+      Payment tender fact table at grain (order_id, payment_sequential) — 103,886 rows across 99,440 paid orders.
+      Maps Brazilian Olist payment types to Nordic BNPL domain labels (BNPL Installments, Card Pay Now, 30-Day Invoice / Bank Transfer, Instant Debit, Promotional Voucher)
+      and provides natively additive payment_value for Gross Payment Volume (GPV) and installment tier analysis.
+    columns:
+      - name: payment_sk
+        description: "MD5 surrogate primary key of (order_id, payment_sequential)."
+        data_tests:
+          - unique
+          - not_null
+      - name: order_id
+        description: "Degenerate order identifier linking logically to fct_orders."
+        data_tests:
+          - not_null
+      - name: payment_sequential
+        description: "Sequential tender index within the order (1 to 29)."
+        data_tests:
+          - not_null
+      - name: customer_unique_id
+        description: "Foreign key to dim_customers identifying the true persistent customer."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_customers')
+                field: customer_unique_id
+      - name: purchase_date_key
+        description: "Foreign key to dim_date representing the calendar date of order purchase."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
+      - name: order_status
+        description: "Order lifecycle status."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['delivered', 'shipped', 'canceled', 'unavailable', 'invoiced', 'processing', 'created', 'approved']
+      - name: payment_type
+        description: "Raw Olist payment tender type."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['credit_card', 'boleto', 'voucher', 'debit_card', 'not_defined']
+      - name: nordic_payment_method
+        description: "Nordic fintech business classification mapping credit_card >1x to 'BNPL Installments', credit_card 1x to 'Card Pay Now', boleto to '30-Day Invoice / Bank Transfer', debit_card to 'Instant Debit', and voucher to 'Promotional Voucher'."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['BNPL Installments', 'Card Pay Now', '30-Day Invoice / Bank Transfer', 'Instant Debit', 'Promotional Voucher', 'Unclassified']
+      - name: payment_installments
+        description: "Normalized installment count (1 to 24; raw 0 on credit_card normalized to 1)."
+        data_tests:
+          - not_null
+      - name: installment_tier
+        description: "Bucketed financing term: Upfront (1x), Short-Term (2-3x), Mid-Term (4-6x), Extended (7-12x), Long-Term (>12x)."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Upfront (1x)', 'Short-Term (2-3x)', 'Mid-Term (4-6x)', 'Extended (7-12x)', 'Long-Term (>12x)']
+      - name: payment_value
+        description: "Additive payment tender amount in raw BRL (sum for Gross Payment Volume)."
+        data_tests:
+          - not_null
+      - name: is_bnpl
+        description: "TRUE when this tender is BNPL installment financing (credit_card and payment_installments > 1)."
+        data_tests:
+          - not_null
+      - name: is_order_bnpl
+        description: "TRUE if any tender sequence within the parent order used BNPL installments."
+        data_tests:
+          - not_null
+      - name: is_payment_anomaly
+        description: "TRUE for rows with payment_value <= 0, payment_type = 'not_defined', or raw installments = 0."
+        data_tests:
+          - not_null
+
+  - name: dim_customers
+    description: >
+      Customer dimension at grain 1 row per customer_unique_id (96,096 unique customers).
+      Resolves Olist's checkout-token customer_id split to enable accurate repeat purchase rate, acquisition cohort month,
+      BNPL adoption history, realized lifetime spend, and RFM segmentation.
+    columns:
+      - name: customer_unique_id
+        description: "True persistent customer identifier (PK)."
+        data_tests:
+          - unique
+          - not_null
+      - name: customer_zip_code_prefix
+        description: "Zero-padded 5-character postal code prefix from the customer's latest order."
+        data_tests:
+          - not_null
+      - name: customer_city
+        description: "Standardized title-case customer city."
+        data_tests:
+          - not_null
+      - name: customer_state
+        description: "2-letter state code."
+        data_tests:
+          - not_null
+      - name: customer_region
+        description: "Macro geographic region (Southeast, South, Northeast, Central-West, North)."
+        data_tests:
+          - not_null
+      - name: customer_lat
+        description: "Median latitude joined from deduplicated geolocation (NULL for 157 unmatched postal prefixes)."
+      - name: customer_lng
+        description: "Median longitude joined from deduplicated geolocation."
+      - name: first_order_date
+        description: "Calendar date of customer's first purchase."
+        data_tests:
+          - not_null
+      - name: last_order_date
+        description: "Calendar date of customer's most recent purchase."
+        data_tests:
+          - not_null
+      - name: cohort_month
+        description: "First day of acquisition month for cohort retention analysis."
+        data_tests:
+          - not_null
+      - name: total_orders
+        description: "Total count of orders placed by the customer across all statuses."
+        data_tests:
+          - not_null
+      - name: delivered_orders
+        description: "Total count of delivered orders placed by the customer."
+        data_tests:
+          - not_null
+      - name: is_repeat_customer
+        description: "TRUE when delivered_orders >= 2."
+        data_tests:
+          - not_null
+      - name: lifetime_spend
+        description: "Realized cumulative payment_value across all customer orders (raw BRL)."
+        data_tests:
+          - not_null
+      - name: bnpl_orders_count
+        description: "Number of customer orders financed via BNPL installments."
+        data_tests:
+          - not_null
+      - name: ever_used_bnpl
+        description: "TRUE if customer has placed at least one BNPL installment order."
+        data_tests:
+          - not_null
+      - name: first_order_used_bnpl
+        description: "TRUE if the customer's acquisition order used BNPL installments."
+        data_tests:
+          - not_null
+      - name: recency_days
+        description: "Days elapsed between last_order_date and dataset cutoff 2018-10-17."
+        data_tests:
+          - not_null
+      - name: r_score
+        description: "Recency quintile score (1-5, where 5 is most recent)."
+        data_tests:
+          - not_null
+      - name: f_score
+        description: "Frequency tier score (1-5, tiered on total_orders)."
+        data_tests:
+          - not_null
+      - name: m_score
+        description: "Monetary quintile score (1-5, where 5 is highest lifetime_spend)."
+        data_tests:
+          - not_null
+      - name: rfm_segment
+        description: "Customer lifecycle value segment (Champions, Loyal Customers, Potential Loyalists, New Customers, At Risk, Hibernating)."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Champions', 'Loyal Customers', 'Potential Loyalists', 'New Customers', 'At Risk', 'Hibernating']
+
+  - name: dim_products
+    description: >
+      Product SKU dimension at grain 1 row per product_id (32,951 SKUs) with standardized English category translations,
+      imputed categories for untranslated Portuguese labels, 'uncategorized' fallback for NULLs, and cubic package volume.
+    columns:
+      - name: product_id
+        description: "Unique product SKU identifier (PK)."
+        data_tests:
+          - unique
+          - not_null
+      - name: product_category_name_pt
+        description: "Portuguese category name ('uncategorized' when NULL)."
+        data_tests:
+          - not_null
+      - name: product_category_name_en
+        description: "English category name (all 73 categories mapped plus 'uncategorized')."
+        data_tests:
+          - not_null
+      - name: product_name_length
+        description: "Character length of product title."
+      - name: product_description_length
+        description: "Character length of product description."
+      - name: product_photos_qty
+        description: "Number of product listing photos."
+      - name: product_weight_g
+        description: "Product weight in grams."
+      - name: product_length_cm
+        description: "Package length in centimeters."
+      - name: product_height_cm
+        description: "Package height in centimeters."
+      - name: product_width_cm
+        description: "Package width in centimeters."
+      - name: product_volume_cm3
+        description: "Computed cubic package volume (length * height * width)."
+
+  - name: dim_sellers
+    description: >
+      Merchant/seller dimension at grain 1 row per seller_id (3,095 sellers) with zero-padded postal prefixes,
+      macro region mapping, and median geolocation coordinates.
+    columns:
+      - name: seller_id
+        description: "Unique merchant identifier (PK)."
+        data_tests:
+          - unique
+          - not_null
+      - name: seller_zip_code_prefix
+        description: "Zero-padded 5-character postal code prefix."
+        data_tests:
+          - not_null
+      - name: seller_city
+        description: "Standardized title-case merchant city."
+        data_tests:
+          - not_null
+      - name: seller_state
+        description: "2-letter merchant state code."
+        data_tests:
+          - not_null
+      - name: seller_region
+        description: "Macro geographic region (Southeast, South, Northeast, Central-West, North)."
+        data_tests:
+          - not_null
+      - name: seller_lat
+        description: "Median merchant latitude."
+      - name: seller_lng
+        description: "Median merchant longitude."
+
+  - name: dim_date
+    description: >
+      Calendar date dimension at grain 1 row per calendar day from 2016-01-01 through 2018-12-31 (1,096 days),
+      with full-dataset month flag (2017-01 through 2018-08) to exclude sparse boundary months in trend and cohort charts.
+    columns:
+      - name: date_key
+        description: "Native PostgreSQL calendar date (PK)."
+        data_tests:
+          - unique
+          - not_null
+      - name: year
+        description: "Calendar year (2016-2018)."
+        data_tests:
+          - not_null
+      - name: quarter
+        description: "Calendar quarter (1-4)."
+        data_tests:
+          - not_null
+      - name: month_num
+        description: "Month number (1-12)."
+        data_tests:
+          - not_null
+      - name: month_name
+        description: "Full English month name."
+        data_tests:
+          - not_null
+      - name: year_month
+        description: "YYYY-MM calendar period label."
+        data_tests:
+          - not_null
+      - name: month_start_date
+        description: "First day of the calendar month."
+        data_tests:
+          - not_null
+      - name: week_of_year
+        description: "ISO week number."
+        data_tests:
+          - not_null
+      - name: day_of_week
+        description: "ISO day of week (1=Monday .. 7=Sunday)."
+        data_tests:
+          - not_null
+      - name: day_name
+        description: "Full English weekday name."
+        data_tests:
+          - not_null
+      - name: is_weekend
+        description: "TRUE for Saturday and Sunday."
+        data_tests:
+          - not_null
+      - name: is_full_dataset_month
+        description: "TRUE for dates between 2017-01-01 and 2018-08-31 (stable full-month analysis window)."
+        data_tests:
+          - not_null

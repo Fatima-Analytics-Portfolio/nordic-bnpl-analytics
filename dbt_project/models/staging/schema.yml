@@ -1,0 +1,253 @@
+version: 2
+
+models:
+  - name: stg_orders
+    description: "Cleaned order header staging view with parsed timestamps, lowercase order_status, and a chronological anomaly flag for orders where carrier/delivery timestamps precede earlier milestones."
+    columns:
+      - name: order_id
+        description: "Unique order identifier (PK)."
+        data_tests:
+          - unique
+          - not_null
+      - name: customer_id
+        description: "Order-level customer token linking 1:1 to stg_customers.customer_id (not unique across repeat purchases)."
+        data_tests:
+          - unique
+          - not_null
+      - name: order_status
+        description: "Normalized lowercase lifecycle status of the order (delivered, shipped, canceled, unavailable, invoiced, processing, created, approved)."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['delivered', 'shipped', 'canceled', 'unavailable', 'invoiced', 'processing', 'created', 'approved']
+      - name: order_purchase_timestamp
+        description: "Timestamp when the customer submitted checkout."
+        data_tests:
+          - not_null
+      - name: order_approved_at
+        description: "Timestamp when payment authorization completed (nullable for canceled/unapproved orders)."
+      - name: order_delivered_carrier_date
+        description: "Timestamp when the merchant handed the parcel over to the logistics carrier."
+      - name: order_delivered_customer_date
+        description: "Timestamp when the parcel was delivered to the customer."
+      - name: order_estimated_delivery_date
+        description: "Promised delivery SLA deadline shown to the customer at checkout."
+        data_tests:
+          - not_null
+      - name: has_chronological_anomaly
+        description: "Boolean flag (TRUE when carrier handoff precedes approval/purchase or delivery precedes carrier handoff)."
+        data_tests:
+          - not_null
+
+  - name: stg_customers
+    description: "Cleaned customer staging view preserving leading zeros on 5-character Brazilian postal prefixes and retaining both order-level customer_id and true customer_unique_id."
+    columns:
+      - name: customer_id
+        description: "Order-specific checkout customer token (PK of stg_customers)."
+        data_tests:
+          - unique
+          - not_null
+      - name: customer_unique_id
+        description: "True persistent customer identifier across repeat orders."
+        data_tests:
+          - not_null
+      - name: customer_zip_code_prefix
+        description: "Zero-padded 5-character postal code prefix."
+        data_tests:
+          - not_null
+      - name: customer_city
+        description: "Standardized title-case customer city."
+        data_tests:
+          - not_null
+      - name: customer_state
+        description: "Uppercase 2-letter state code."
+        data_tests:
+          - not_null
+
+  - name: stg_order_items
+    description: "Cleaned line-item staging view at (order_id, order_item_id) grain with NUMERIC(12,2) monetary columns and computed item_total_value."
+    columns:
+      - name: order_id
+        description: "Parent order identifier."
+        data_tests:
+          - not_null
+      - name: order_item_id
+        description: "Sequential line-item number within an order (1..21)."
+        data_tests:
+          - not_null
+      - name: product_id
+        description: "Purchased product SKU identifier."
+        data_tests:
+          - not_null
+      - name: seller_id
+        description: "Fulfilling merchant identifier."
+        data_tests:
+          - not_null
+      - name: shipping_limit_date
+        description: "Merchant dispatch deadline for handing the item to the carrier."
+        data_tests:
+          - not_null
+      - name: price
+        description: "Line-item GMV excluding shipping (raw BRL)."
+        data_tests:
+          - not_null
+      - name: freight_value
+        description: "Line-item shipping fee (raw BRL)."
+        data_tests:
+          - not_null
+      - name: item_total_value
+        description: "Sum of price and freight_value for the line item (raw BRL)."
+        data_tests:
+          - not_null
+
+  - name: stg_order_payments
+    description: "Cleaned payment tender staging view at (order_id, payment_sequential) grain. Normalizes raw credit_card installment=0 anomalies to 1 and flags BNPL installment transactions (credit_card with payment_installments > 1)."
+    columns:
+      - name: order_id
+        description: "Parent order identifier."
+        data_tests:
+          - not_null
+      - name: payment_sequential
+        description: "Tender sequence number within an order (1..29)."
+        data_tests:
+          - not_null
+      - name: payment_type
+        description: "Normalized payment tender type (credit_card, boleto, voucher, debit_card, not_defined)."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['credit_card', 'boleto', 'voucher', 'debit_card', 'not_defined']
+      - name: raw_payment_installments
+        description: "Unmodified installment count from raw Olist payments."
+        data_tests:
+          - not_null
+      - name: payment_installments
+        description: "Normalized installment count (raw 0 on credit_card normalized to 1)."
+        data_tests:
+          - not_null
+      - name: payment_value
+        description: "Tender amount paid in raw BRL."
+        data_tests:
+          - not_null
+      - name: is_bnpl
+        description: "TRUE when payment_type = 'credit_card' and payment_installments > 1 (BNPL installment financing)."
+        data_tests:
+          - not_null
+      - name: is_payment_anomaly
+        description: "TRUE for rows with payment_value <= 0, raw_payment_installments = 0, or payment_type = 'not_defined'."
+        data_tests:
+          - not_null
+
+  - name: stg_order_reviews
+    description: "Cleaned customer review staging view at (review_id, order_id) grain with typed survey timestamps and integer review scores."
+    columns:
+      - name: review_id
+        description: "Survey identifier (may span multiple orders)."
+        data_tests:
+          - not_null
+      - name: order_id
+        description: "Associated order identifier."
+        data_tests:
+          - not_null
+      - name: review_score
+        description: "Customer satisfaction score from 1 (worst) to 5 (best)."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5]
+                quote: false
+      - name: review_comment_title
+        description: "Optional customer review title."
+      - name: review_comment_message
+        description: "Optional free-text Portuguese review message."
+      - name: review_creation_date
+        description: "Timestamp when the review survey was sent."
+      - name: review_answer_timestamp
+        description: "Timestamp when the customer submitted the review."
+
+  - name: stg_product_category_translation
+    description: "Portuguese-to-English product category mapping table including imputed translations for pc_gamer and portateis_cozinha_e_preparadores_de_alimentos."
+    columns:
+      - name: product_category_name
+        description: "Normalized lowercase Portuguese category name (PK)."
+        data_tests:
+          - unique
+          - not_null
+      - name: product_category_name_english
+        description: "Normalized English category name."
+        data_tests:
+          - not_null
+
+  - name: stg_products
+    description: "Cleaned SKU catalog view fixing source column spelling typos (lenght -> length), imputing English category names, coalescing NULL categories to 'uncategorized', and computing cubic package volume."
+    columns:
+      - name: product_id
+        description: "Unique product SKU identifier (PK)."
+        data_tests:
+          - unique
+          - not_null
+      - name: product_category_name_pt
+        description: "Portuguese category name ('uncategorized' when missing)."
+        data_tests:
+          - not_null
+      - name: product_category_name_en
+        description: "English category name (all 73 categories mapped + 'uncategorized')."
+        data_tests:
+          - not_null
+      - name: product_name_length
+        description: "Character length of product title."
+      - name: product_description_length
+        description: "Character length of product description."
+      - name: product_photos_qty
+        description: "Number of product listing photos."
+      - name: product_weight_g
+        description: "Product weight in grams."
+      - name: product_length_cm
+        description: "Package length in centimeters."
+      - name: product_height_cm
+        description: "Package height in centimeters."
+      - name: product_width_cm
+        description: "Package width in centimeters."
+      - name: product_volume_cm3
+        description: "Computed cubic package volume (length * height * width)."
+
+  - name: stg_sellers
+    description: "Cleaned merchant staging view with zero-padded 5-character postal code prefixes and standardized city/state fields."
+    columns:
+      - name: seller_id
+        description: "Unique merchant identifier (PK)."
+        data_tests:
+          - unique
+          - not_null
+      - name: seller_zip_code_prefix
+        description: "Zero-padded 5-character merchant postal prefix."
+        data_tests:
+          - not_null
+      - name: seller_city
+        description: "Standardized title-case merchant city."
+        data_tests:
+          - not_null
+      - name: seller_state
+        description: "Uppercase 2-letter merchant state code."
+        data_tests:
+          - not_null
+
+  - name: stg_geolocation
+    description: "Deduplicated geolocation view (1 row per 5-character zip_code_prefix) after filtering 29 non-Brazil coordinate outliers and taking median lat/lng."
+    columns:
+      - name: zip_code_prefix
+        description: "Zero-padded 5-character postal code prefix (PK)."
+        data_tests:
+          - unique
+          - not_null
+      - name: lat
+        description: "Median latitude within Brazilian bounding box."
+        data_tests:
+          - not_null
+      - name: lng
+        description: "Median longitude within Brazilian bounding box."
+        data_tests:
+          - not_null

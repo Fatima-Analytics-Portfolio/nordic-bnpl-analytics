@@ -1,0 +1,25 @@
+version: 2
+
+sources:
+  - name: olist_raw
+    schema: raw
+    description: "Immutable Bronze layer containing exact 1:1 mirrors of the 9 raw Olist e-commerce CSV files in Neon PostgreSQL."
+    tables:
+      - name: olist_orders_dataset
+        description: "Raw order headers and lifecycle timestamps (99,441 rows)."
+      - name: olist_customers_dataset
+        description: "Raw order-level customer records linking customer_id to customer_unique_id and postal prefixes (99,441 rows)."
+      - name: olist_order_items_dataset
+        description: "Raw line items per order including product_id, seller_id, price, and freight_value (112,650 rows)."
+      - name: olist_order_payments_dataset
+        description: "Raw payment tender sequences per order including payment_type, payment_installments, and payment_value (103,886 rows)."
+      - name: olist_order_reviews_dataset
+        description: "Raw customer satisfaction reviews and survey timestamps (99,224 rows)."
+      - name: olist_products_dataset
+        description: "Raw SKU catalog with Portuguese category names and physical dimensions (32,951 rows)."
+      - name: olist_sellers_dataset
+        description: "Raw merchant directory with postal prefixes, cities, and states (3,095 rows)."
+      - name: olist_geolocation_dataset
+        description: "Raw Brazilian postal prefix coordinate samples containing multiple lat/lng samples per zip prefix (1,000,163 rows)."
+      - name: product_category_name_translation
+        description: "Raw Portuguese-to-English product category mapping table (71 rows)."
