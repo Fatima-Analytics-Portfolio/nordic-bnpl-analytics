@@ -26,3 +26,6 @@ models:
     marts:
       +schema: marts
       +materialized: table
+      bi_views:
+        +schema: marts
+        +materialized: view

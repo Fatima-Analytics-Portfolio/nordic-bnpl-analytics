@@ -1,0 +1,78 @@
+version: 2
+
+models:
+  - name: vw_bi_executive_bnpl
+    description: >
+      Looker Studio reporting view (Page 1: Executive Overview & BNPL Adoption) joining fct_orders,
+      order-aggregated fct_payments, dim_date, and dim_products at line-item grain (112,650 rows) with zero M:N fan-out.
+    columns:
+      - name: order_item_sk
+        description: "Unique surrogate key of (order_id, order_item_id) proving zero fan-out."
+        data_tests:
+          - unique
+          - not_null
+      - name: order_id
+        description: "Order identifier for COUNT_DISTINCT order counts and AOV denominators."
+        data_tests:
+          - not_null
+      - name: payment_model
+        description: "Binary classification: BNPL Installments vs Upfront / Non-BNPL."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['BNPL Installments', 'Upfront / Non-BNPL']
+      - name: installment_tier
+        description: "Normalized installment term bucket."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Upfront (1x)', 'Short-Term (2-3x)', 'Mid-Term (4-6x)', 'Extended (7-12x)', 'Long-Term (>12x)']
+
+  - name: vw_bi_customer_rfm
+    description: >
+      Looker Studio reporting view (Page 2: Customer Retention & RFM Segmentation) exposing dim_customers
+      with RFM segments, repeat purchase flags, cohort months, and Geo lat,lng coordinates (96,096 rows).
+    columns:
+      - name: customer_unique_id
+        description: "Unique persistent customer primary key."
+        data_tests:
+          - unique
+          - not_null
+      - name: buyer_type
+        description: "Repeat Buyer (2+) vs One-Time Buyer (1)."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Repeat Buyer (2+)', 'One-Time Buyer (1)']
+      - name: rfm_segment
+        description: "Customer lifecycle value segment."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Champions', 'Loyal Customers', 'Potential Loyalists', 'New Customers', 'At Risk', 'Hibernating']
+
+  - name: vw_bi_logistics_sla
+    description: >
+      Looker Studio reporting view (Page 3: Logistics SLA & Customer Satisfaction) joining fct_orders,
+      dim_sellers, dim_date, dim_products, and dim_customers at line-item grain (112,650 rows) with zero M:N fan-out.
+    columns:
+      - name: order_item_sk
+        description: "Unique surrogate key of (order_id, order_item_id) proving zero fan-out."
+        data_tests:
+          - unique
+          - not_null
+      - name: delivery_sla_status
+        description: "Delivered SLA classification: On-Time, Late (SLA Breach), or In Transit / Undelivered."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['On-Time', 'Late (SLA Breach)', 'In Transit / Undelivered']
+      - name: shipping_route
+        description: "Origin seller state to destination customer state corridor (e.g., SP -> RJ)."
+        data_tests:
+          - not_null
