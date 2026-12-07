@@ -28,14 +28,50 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run dbt debug
-        working-directory: dbt_project
+      - name: Parse DATABASE_URL into Postgres environment variables
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          python - << 'EOF'
+          import os
+          from urllib.parse import unquote, urlparse
+
+          raw_url = os.environ.get("DATABASE_URL", "").strip()
+          if raw_url.startswith("psql "):
+              raw_url = raw_url[5:].strip()
+          if len(raw_url) >= 2 and raw_url[0] == raw_url[-1] and raw_url[0] in ("'", '"'):
+              raw_url = raw_url[1:-1].strip()
+
+          if not raw_url:
+              raise SystemExit("ERROR: DATABASE_URL secret is empty or not configured.")
+
+          parsed = urlparse(raw_url)
+          dbname = parsed.path.lstrip("/").split("/")[0]
+          if not parsed.hostname or not parsed.username or parsed.password is None or not dbname:
+              raise SystemExit(
+                  "ERROR: DATABASE_URL must include host, username, password, and database name."
+              )
+
+          password = unquote(parsed.password)
+          print(f"::add-mask::{password}")
+
+          env_vars = {
+              "PGHOST": parsed.hostname,
+              "PGPORT": str(parsed.port or 5432),
+              "PGUSER": unquote(parsed.username),
+              "PGPASSWORD": password,
+              "PGDATABASE": dbname,
+          }
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
+              for key, value in env_vars.items():
+                  fh.write(f"{key}={value}\n")
+          EOF
+
+      - name: Run dbt debug
+        working-directory: dbt_project
         run: dbt debug --profiles-dir .
 
       - name: Run dbt build (Silver + Gold + Data Tests)
         working-directory: dbt_project
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: dbt build --profiles-dir .
